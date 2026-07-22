@@ -8,7 +8,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
-
+from email.utils import parseaddr
 from config import settings
 
 
@@ -17,10 +17,15 @@ SCOPES = [
     "https://www.googleapis.com/auth/gmail.compose",
 ]
 
-
 class GmailService:
     def __init__(self) -> None:
         self.service = build("gmail", "v1", credentials=self._credentials())
+        self.user_email = (
+            self.service.users()
+            .getProfile(userId="me")
+            .execute()["emailAddress"]
+            .lower()
+        )
 
     def _credentials(self) -> Credentials:
         creds = None
@@ -40,18 +45,49 @@ class GmailService:
         settings.gmail_token_path.write_text(creds.to_json())
         return creds
 
-    def search_candidate_messages(self, max_results: int = 25) -> list[dict[str, Any]]:
+    def search_candidate_messages(
+        self,
+        max_results: int = 25,
+    ) -> list[dict[str, Any]]:
         query = (
             'newer_than:7d '
-            '(recruiter OR staffing OR "job opportunity" OR "right to represent" '
-            'OR RTR OR "updated resume" OR "job description")'
+            '-from:me '
+            '-in:sent '
+            '-in:drafts '
+            '(recruiter OR staffing OR "job opportunity" '
+            'OR "right to represent" OR RTR OR "updated resume" '
+            'OR "job description")'
         )
+
         result = self.service.users().messages().list(
-            userId="me", q=query, maxResults=max_results
+            userId="me",
+            q=query,
+            maxResults=max_results,
         ).execute()
+
         messages = result.get("messages", [])
         return [self.get_message(item["id"]) for item in messages]
+    def is_from_current_user(self, parsed_email: dict[str, str]) -> bool:
+        """Return True when the message was sent from this Gmail account."""
+        _, sender_email = parseaddr(parsed_email.get("from", ""))
+        return sender_email.lower() == self.user_email
 
+
+    def thread_has_draft(self, thread_id: str | None) -> bool:
+        """Return True when Gmail already contains a draft in this thread."""
+        if not thread_id:
+            return False
+
+        thread = self.service.users().threads().get(
+            userId="me",
+            id=thread_id,
+            format="metadata",
+        ).execute()
+
+        return any(
+            "DRAFT" in message.get("labelIds", [])
+            for message in thread.get("messages", [])
+        )
     def get_message(self, message_id: str) -> dict[str, Any]:
         return self.service.users().messages().get(
             userId="me", id=message_id, format="full"

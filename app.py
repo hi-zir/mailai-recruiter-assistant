@@ -49,6 +49,16 @@ def scan(max_results: int = 25) -> dict:
     ):
         parsed = gmail.parse_message(raw_message)
 
+        # Never process messages sent from the user's own Gmail account.
+        if gmail.is_from_current_user(parsed):
+            skipped_processed += 1
+            continue
+
+        # Never create another draft while this Gmail thread already has one.
+        if gmail.thread_has_draft(parsed.get("thread_id")):
+            skipped_processed += 1
+            continue
+
         # Prevent Draft 2, Draft 3, and Draft 4 for the same Gmail message.
         if is_message_processed(parsed["message_id"]):
             skipped_processed += 1
