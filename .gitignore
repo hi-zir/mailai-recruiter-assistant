@@ -7,3 +7,6 @@ token.json
 mailai.db
 *.pyc
 .DS_Store
+
+# Runtime logs
+logs/
