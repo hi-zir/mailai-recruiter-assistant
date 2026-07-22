@@ -27,7 +27,7 @@ def health() -> dict[str, str]:
 
 
 @app.post("/scan")
-def scan() -> dict:
+def scan(max_results: int = 25) -> dict:
     if not settings.resume_path.exists():
         raise HTTPException(
             status_code=400,
@@ -44,10 +44,12 @@ def scan() -> dict:
     skipped_processed = 0
     skipped_non_target = 0
 
-    for raw_message in gmail.search_candidate_messages():
+    for raw_message in gmail.search_candidate_messages(
+        max_results=min(max(max_results, 1), 75)
+    ):
         parsed = gmail.parse_message(raw_message)
 
-        # This prevents Draft 2, Draft 3, and Draft 4 for the same Gmail message.
+        # Prevent Draft 2, Draft 3, and Draft 4 for the same Gmail message.
         if is_message_processed(parsed["message_id"]):
             skipped_processed += 1
             continue
@@ -58,10 +60,11 @@ def scan() -> dict:
 
         fit = role_fit_service.evaluate(job)
 
-        # Save the decision so the same non-target email is not reconsidered.
+        # Save non-target decisions so the same email is not reconsidered.
         if not fit.is_target:
             save_job(job)
             skipped_non_target += 1
+
             results.append(
                 {
                     "job": job.model_dump(exclude={"raw_body"}),
@@ -83,6 +86,7 @@ def scan() -> dict:
         duplicate = duplicate_service.check(job)
 
         blocked_reason = None
+
         if duplicate.is_duplicate:
             blocked_reason = (
                 f"Possible duplicate: {duplicate.reason}; prior recruiter "
@@ -104,6 +108,7 @@ def scan() -> dict:
 
         if not blocked_reason:
             body = reply_service.build_reply(job)
+
             draft_id = gmail.create_reply_draft(
                 to_email=job.recruiter_email,
                 subject=job.raw_subject,
@@ -112,7 +117,11 @@ def scan() -> dict:
                 original_message_id=parsed.get("message_id_header"),
                 attachment_path=settings.resume_path,
             )
-            draft_result = DraftResult(created=True, draft_id=draft_id)
+
+            draft_result = DraftResult(
+                created=True,
+                draft_id=draft_id,
+            )
 
         save_job(job)
 
